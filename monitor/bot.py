@@ -96,7 +96,6 @@ def main():
     last_alert = 0.0
     watcher = None
     M.log("bot start")
-    M.notify("봇 시작", f"{datetime.now(KST):%m-%d %H:%M} 명령을 바로 받을 수 있어요.\n/search 종목명 으로 검색해 보세요.", 3)
     while time.time() < DEADLINE:
         # 1) 명령: 최대 10초 기다렸다가 바로 처리
         if not os.environ.get("TELEGRAM_BOT_TOKEN"):
