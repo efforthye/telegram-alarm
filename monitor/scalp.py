@@ -145,11 +145,17 @@ def run(notify, HD, X, universe):
         st = json.load(open(STATE))
     except Exception:  # noqa: BLE001
         st = {}
-    if not HD.load().get("scalp_on"):
+    if not HD.load().get("scalp_on", True):
         return "scalp 꺼짐"
     opened = st.setdefault("open", {})
     seen = st.setdefault("seen", {})
     new, closed = [], []
+    # 확실할 때만: BTC 일봉이 60일선 위이고 60일선이 오르는 중일 때만 새 매수 신호
+    try:
+        bc = [float(r[4]) for r in X.binance_rows("BTC", 200)][:-1]
+        gate = len(bc) > 65 and bc[-1] > sum(bc[-60:]) / 60 > sum(bc[-65:-5]) / 60
+    except Exception:  # noqa: BLE001
+        gate = False
     for sym in universe:
         try:
             rows = _rows_4h(X, sym)
@@ -169,7 +175,7 @@ def run(notify, HD, X, universe):
             elif ma10[i] and ind["c"][i] < ma10[i]:
                 closed.append((sym, o, ind["c"][i], "10선 종가 이탈", rows, ind))
             continue
-        if seen.get(sym) == last_key:
+        if not gate or seen.get(sym) == last_key:
             continue
         seen[sym] = last_key
         ok, checks = strict_check(ind, i)

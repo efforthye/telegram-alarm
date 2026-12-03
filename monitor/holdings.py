@@ -486,7 +486,7 @@ def handle(text, notify):
         elif m.group(1) in ("끄기", "off"):
             h["scalp_on"] = False
         save(h)
-        notify("단타 알림", ("켜져 있어요" if h.get("scalp_on") else "꺼져 있어요")
+        notify("단타 알림", ("켜져 있어요" if h.get("scalp_on", True) else "꺼져 있어요")
                + "\n4시간봉 마감 때 메모 단타 조건 9개를 모두 통과한 코인만 보내요.\n"
                "과거 330일 검증: 승률 39%, 평균 +1.76%\n/scalp on 켜기, /scalp off 끄기")
         return

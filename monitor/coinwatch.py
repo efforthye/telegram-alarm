@@ -119,7 +119,7 @@ def run(notify):
             if sent.get("broke") != today:
                 sent["broke"] = today
                 broke.append((sym, px, sup))
-        elif c["below"] and px > c.get("broke_at", sup) * 1.005:
+        elif c["below"] and px > c.get("broke_at", sup) * 1.02:
             c["below"] = False
             if sent.get("recover") != today:
                 sent["recover"] = today
@@ -133,7 +133,14 @@ def run(notify):
                     dbl.append((sym, rows[-1][4], a))
             except Exception:  # noqa: BLE001
                 pass
-    tag = "" if gate else "\n※ 코인 시장 하락 추세 (BTC 60일선 아래): 매수 신호 아님, 관찰용"
+    # 알림 줄이기: 하락장(BTC 60일선 아래)에는 회복/쌍바닥 안 보냄 (메모: 침체 구간은 매매 X)
+    # 지지 이탈은 보유/관심 코인만
+    h = HD.load()
+    mine = {x.get("symbol") for x in h.get("coins", [])} | {(w.get("symbol") or w.get("code") or "").upper() for w in h.get("watch", [])}
+    if not gate:
+        recovered, dbl = [], []
+    broke = [b for b in broke if b[0] in mine]
+    tag = ""
     if recovered:
         lines = [f"{n}. {link(s)}  {fmt(p)}  (지지 {fmt(lv)} 회복, {(p / lv - 1) * 100:+.1f}%)"
                  for n, (s, p, lv) in enumerate(sorted(recovered, key=lambda x: -(x[1] / x[2])), 1)]

@@ -111,7 +111,7 @@ def run(notify, force=False):
                 if sent.get("broke") != today:
                     sent["broke"] = today
                     broke.append((u, p, sup))
-            elif c["below"] and p > c.get("broke_at", sup) * 1.005:
+            elif c["below"] and p > c.get("broke_at", sup) * 1.02:
                 c["below"] = False
                 if sent.get("recover") != today:
                     sent["recover"] = today
@@ -126,7 +126,13 @@ def run(notify, force=False):
                     dbl.append((u, full[-1][4], a))
             except Exception:  # noqa: BLE001
                 pass
-    tag = "" if gate else "\n※ 코스피 하락 추세 (60일선 아래): 매수 신호 아님, 관찰용"
+    # 알림 줄이기: 코스피 하락 추세면 회복/쌍바닥 안 보냄, 지지 이탈은 보유/관심 종목만
+    h = HD.load()
+    mine = {x.get("code") for x in h.get("stocks", [])} | {w.get("code") for w in h.get("watch", [])}
+    if not gate:
+        recovered, dbl = [], []
+    broke = [b for b in broke if b[0]["code"] in mine]
+    tag = ""
     if recovered:
         lines = [f"{n}. {link(u)}  {p:,.0f}원  (지지 {lv:,.0f} 회복, {(p / lv - 1) * 100:+.1f}%)"
                  for n, (u, p, lv) in enumerate(recovered, 1)]
