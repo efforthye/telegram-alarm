@@ -8,3 +8,5 @@ __pycache__/
 monitor/last_picks.json
 _old/
 _new/
+monitor/coinwatch.json
+monitor/stockwatch.json

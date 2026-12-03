@@ -12,6 +12,7 @@
 import json
 import os
 import subprocess
+import threading
 import sys
 import time
 from datetime import datetime, timedelta, timezone
@@ -20,6 +21,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import monitor as M  # noqa: E402
+import coinwatch as CW  # noqa: E402
+import stockwatch as SW  # noqa: E402
 
 HD = M.HD
 KST = timezone(timedelta(hours=9))
@@ -73,12 +76,23 @@ def save_state():
         M.log(f"bot save ERR {str(e)[:100]}")
 
 
+def watch_once():
+    for name, fn in (("alerts", lambda: HD.check_alerts(M.notify)),
+                     ("coinwatch", lambda: CW.run(M.notify)),
+                     ("stockwatch", lambda: SW.run(M.notify))):
+        try:
+            M.log(f"{name} {fn()}")
+        except Exception as e:  # noqa: BLE001
+            M.log(f"{name} ERR {str(e)[:100]}")
+
+
 def main():
     cst = load_cst()
     done = set(cst.get("done_keys", []))
     job, job_key = None, None
     last_save = time.time()
     last_alert = 0.0
+    watcher = None
     M.log("bot start")
     M.notify("봇 시작", f"{datetime.now(KST):%m-%d %H:%M} 명령을 바로 받을 수 있어요.\n/search 종목명 으로 검색해 보세요.", 3)
     while time.time() < DEADLINE:
@@ -101,19 +115,19 @@ def main():
             if nxt:
                 job_key, args = nxt
                 job = start(args)
-        # 4) 가격 알림 / 쌍바닥: 5분마다
-        if time.time() - last_alert > 300:
+        # 4) 가격 알림, 코인/주식 지지선 감시: 5분마다 (뒤에서 돌려서 명령 답장이 밀리지 않게)
+        if time.time() - last_alert > 300 and not (watcher and watcher.is_alive()):
             last_alert = time.time()
-            try:
-                M.log("alerts " + HD.check_alerts(M.notify))
-            except Exception as e:  # noqa: BLE001
-                M.log(f"alerts ERR {str(e)[:100]}")
+            watcher = threading.Thread(target=watch_once, daemon=True)
+            watcher.start()
         # 5) 상태 저장
         cst["done_keys"] = sorted(done)[-200:]
         save_cst(cst)
         if time.time() - last_save > SAVE_EVERY and not job:
             save_state()
             last_save = time.time()
+    if watcher and watcher.is_alive():
+        watcher.join(timeout=120)
     if job:
         job.wait(timeout=600)
         done.add(job_key)

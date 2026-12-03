@@ -3,7 +3,7 @@
 set -e
 PASS=$(printf '%s' "$TELEGRAM_BOT_TOKEN" | sha256sum | cut -d' ' -f1)
 [ -f monitor/monitor.log ] && tail -n 1000 monitor/monitor.log > monitor/monitor.log.tmp && mv monitor/monitor.log.tmp monitor/monitor.log
-FILES=$(cd monitor && ls holdings.json state.json cmd_state.json krx_all.json last_picks.json monitor.log 2>/dev/null || true)
+FILES=$(cd monitor && ls holdings.json state.json cmd_state.json krx_all.json last_picks.json coinwatch.json stockwatch.json monitor.log 2>/dev/null || true)
 rm -rf _new && mkdir -p _new
 tar cz -C monitor $FILES | openssl enc -aes-256-cbc -pbkdf2 -salt -pass "pass:$PASS" -out _new/state.enc
 cd _new
