@@ -251,8 +251,32 @@ def _p(x):
     return f"{x:+.1f}%"
 
 
+def naver_live(rows, code):
+    """네이버 실시간 시세로 오늘 일봉을 덮어씀 (야후는 국내 주식이 늦음)."""
+    try:
+        url = f"https://polling.finance.naver.com/api/realtime?query=SERVICE_ITEM:{code}"
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=10) as r:
+            d = json.loads(r.read().decode("euc-kr", "ignore"))["result"]["areas"][0]["datas"][0]
+        if not d.get("nv") or not d.get("aq"):
+            return rows
+        from datetime import datetime, timedelta, timezone
+        now = datetime.now(timezone(timedelta(hours=9)))
+        if now.weekday() >= 5 or now.hour * 100 + now.minute < 900:
+            return rows
+        today = now.strftime("%Y-%m-%d")
+        bar = (today, float(d["ov"]), float(d["hv"]), float(d["lv"]), float(d["nv"]), float(d["aq"]))
+        rows = list(rows)
+        if rows and rows[-1][0] == today:
+            rows[-1] = bar + tuple(rows[-1][6:])
+        else:
+            rows.append(bar)
+        return rows
+    except Exception:  # noqa: BLE001
+        return rows
+
+
 def search_stock(item):
-    rows = S.yahoo(item["yahoo"])
+    rows = naver_live(S.yahoo(item["yahoo"]), item["code"])
     a = S.analyze(rows)
     if not a:
         return f"<b>{item['name']}</b>\n데이터가 부족해서 판정할 수 없어요 (상장 기간이 짧음)."
