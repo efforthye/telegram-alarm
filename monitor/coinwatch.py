@@ -137,17 +137,27 @@ def run(notify):
     if recovered:
         lines = [f"{n}. {link(s)}  {fmt(p)}  (지지 {fmt(lv)} 회복, {(p / lv - 1) * 100:+.1f}%)"
                  for n, (s, p, lv) in enumerate(sorted(recovered, key=lambda x: -(x[1] / x[2])), 1)]
+        s0, p0, l0 = sorted(recovered, key=lambda x: -(x[1] / x[2]))[0]
         notify(f"코인 지지 회복 {len(recovered)}개", "깨졌던 지지선을 다시 위로 회복 (메모: 다시 볼 자리)\n\n"
-               + "\n".join(lines[:15]) + tag)
+               + "\n".join(lines[:15]) + tag,
+               photo=HD.make_chart(daily(s0), s0, "일봉", note="지지선 회복. 메모: 다시 볼 자리",
+                                   extra_lines={"지지": l0, "알림 현재가": p0}, mark=(len(daily(s0)) - 1, "지지 회복")))
     if dbl:
         lines = [f"{n}. {link(s)}  {fmt(p)}  (6조건 {a['buy_ok']}/6, 침체 {'예' if a['stagnant'] else '아님'})"
                  for n, (s, p, a) in enumerate(dbl, 1)]
+        s0, p0, a0 = dbl[0]
         notify(f"코인 쌍바닥 {len(dbl)}개", "일봉 쌍바닥 확인 (오른쪽 저점이 더 높고 넥라인 돌파, 거래량 동반)\n\n"
-               + "\n".join(lines[:15]) + tag)
+               + "\n".join(lines[:15]) + tag,
+               photo=HD.make_chart(daily(s0), s0, "일봉", a0, note="쌍바닥 확인", mark=(len(daily(s0)) - 1, "쌍바닥")))
     if broke:
         lines = [f"{n}. {link(s)}  {fmt(p)}  (지지 {fmt(lv)} 이탈, {(p / lv - 1) * 100:+.1f}%)"
                  for n, (s, p, lv) in enumerate(sorted(broke, key=lambda x: x[1] / x[2]), 1)]
         notify(f"코인 지지 이탈 {len(broke)}개", "최근 20일 저점(지지선) 아래로 이탈 (메모: 깨지면 그 아래까지 갈 수 있음)\n\n"
-               + "\n".join(lines[:15]) + (f"\n외 {len(lines) - 15}개" if len(lines) > 15 else ""), 3)
+               + "\n".join(lines[:15]) + (f"\n외 {len(lines) - 15}개" if len(lines) > 15 else ""), 3,
+               photo=HD.make_chart(daily(broke[0][0]) if False else daily(sorted(broke, key=lambda x: x[1] / x[2])[0][0]),
+                                   sorted(broke, key=lambda x: x[1] / x[2])[0][0], "일봉",
+                                   note="지지선 이탈. 메모: 깨지면 그 아래까지 갈 수 있음",
+                                   extra_lines={"지지": sorted(broke, key=lambda x: x[1] / x[2])[0][2]},
+                                   mark=(len(daily(sorted(broke, key=lambda x: x[1] / x[2])[0][0])) - 1, "지지 이탈")))
     json.dump(st, open(STATE, "w"), ensure_ascii=False)
     return f"coinwatch {len(syms)}개, 이탈 {len(broke)}, 회복 {len(recovered)}, 쌍바닥 {len(dbl)}"

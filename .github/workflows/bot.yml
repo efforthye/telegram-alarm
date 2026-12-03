@@ -32,6 +32,12 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: 차트 준비 (matplotlib, 한글 폰트)
+        run: |
+          pip install -q matplotlib==3.9.2
+          (sudo apt-get update -qq && sudo apt-get install -y -qq fonts-nanum) >/dev/null 2>&1 || true
+          python3 -c "import matplotlib.font_manager as f; f._load_fontmanager(try_read_cache=False)" || true
+
       - name: 상태 가져오기
         run: bash scripts/state_restore.sh
 

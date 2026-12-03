@@ -211,6 +211,41 @@ def current_price(item):
     return X.binance_rows(item["symbol"], 1)[-1][4]
 
 
+# ------------------------------------------------------------------ 차트
+CHART = {"path": None}
+
+
+def make_chart(rows, title, tf, a=None, ex=None, note=None, extra_lines=None, mark=None, checks=None, show=60):
+    """조건 목록과 기준선이 들어간 차트 PNG. 실패하면 None."""
+    try:
+        import charts
+    except Exception:  # noqa: BLE001
+        return None
+    try:
+        checks, lines = list(checks or []), {}
+        if a:
+            checks = list(a["buy_checks"].items()) + [("침체 아님", not a["stagnant"]),
+                                                      (f"도메인 점수 3 이상 ({a['domain_score']})", a["domain_score"] >= 3)]
+            if a.get("strong_hits"):
+                checks += [("강한 자리: " + h, True) for h in a["strong_hits"]]
+            lv = a["levels"]
+            lines["목표"] = lv["target1"]["price"]
+            lines["손절"] = lv["stop"]["price"]
+        if ex and ex.get("lines"):
+            lines["10일선"] = ex["lines"]["ma10"]
+            lines["60일선"] = ex["lines"]["ma60"]
+        lines.update(extra_lines or {})
+        box = charts.find_box(rows)
+        return charts.draw(rows, title, tf, lines, box, mark, checks, note, show=show)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def take_chart():
+    p, CHART["path"] = CHART["path"], None
+    return p
+
+
 # ------------------------------------------------------------------ 종목 검색
 def _p(x):
     return f"{x:+.1f}%"
@@ -264,6 +299,7 @@ def search_stock(item):
     if t:
         L.append(f"10일 내 목표 {t['target1']['hit_10d']}%, 손절 {t['stop']['hit_10d']}%")
     L += ["", "<b>보유 중이라면</b>", f"{ex['verdict']}: " + ", ".join(ex["reasons"][:3])]
+    CHART["path"] = make_chart(rows, item["name"], "일봉", a, ex, verdict)
     return "\n".join(L)
 
 
@@ -309,6 +345,15 @@ def search_coin(sym):
           f"10일선 {fmt(ln['ma10'])} ({_p((ln['ma10'] / c[-1] - 1) * 100)})",
           f"78.6% {fmt(ln['fib786'])} ({_p((ln['fib786'] / c[-1] - 1) * 100)})",
           "", "<b>보유 중이라면</b>", f"{ex['verdict']}: " + ", ".join(ex["reasons"][:3])]
+    try:
+        a2 = S.analyze([(str(r[0]) if not str(r[0]).isdigit() else
+                         __import__("datetime").datetime.utcfromtimestamp(int(r[0]) / 1000).strftime("%Y-%m-%d"),)
+                        + tuple(r[1:]) for r in rows], fast=True)
+    except Exception:  # noqa: BLE001
+        a2 = None
+    CHART["path"] = make_chart([(str(r[0]) if not str(r[0]).isdigit() else
+                                 __import__("datetime").datetime.utcfromtimestamp(int(r[0]) / 1000).strftime("%Y-%m-%d"),)
+                                + tuple(r[1:]) for r in rows], sym, f"일봉, {src}", a2, ex, ex["verdict"])
     return "\n".join(L)
 
 
@@ -424,6 +469,7 @@ def search_us(ticker):
     if t:
         L.append(f"10일 내 목표 {t['target1']['hit_10d']}%, 손절 {t['stop']['hit_10d']}%")
     L += ["", "<b>보유 중이라면</b>", f"{ex['verdict']}: " + ", ".join(ex["reasons"][:3])]
+    CHART["path"] = make_chart(rows, f"{name} ({ticker})", "일봉", a, ex, verdict)
     return "\n".join(L)
 
 
@@ -432,29 +478,41 @@ def handle(text, notify):
     t = text.strip()
     if alert_command(t, notify):
         return
+    m = re.match(r"^단타\s*(켜기|끄기|on|off)?$", t)
+    if m:
+        h = load()
+        if m.group(1) in ("켜기", "on"):
+            h["scalp_on"] = True
+        elif m.group(1) in ("끄기", "off"):
+            h["scalp_on"] = False
+        save(h)
+        notify("단타 알림", ("켜져 있어요" if h.get("scalp_on") else "꺼져 있어요")
+               + "\n4시간봉 마감 때 메모 단타 조건 9개를 모두 통과한 코인만 보내요.\n"
+               "과거 330일 검증: 승률 39%, 평균 +1.76%\n/scalp on 켜기, /scalp off 끄기")
+        return
     m = re.match(r"^(검색|분석|조회)\s+(.+)$", t)
     if m:
         q = m.group(2).strip()
         item = find_stock(q)
         if item:
-            notify(f"종목 검색: {item['name']}", search_stock(item))
+            notify(f"종목 검색: {item['name']}", search_stock(item), photo=take_chart())
             return
         csym = coin_symbol(q)
         if csym and (q.upper() == csym or not q.isascii()):
-            notify(f"코인 검색: {csym}", search_coin(csym))
+            notify(f"코인 검색: {csym}", search_coin(csym), photo=take_chart())
             return
         if q.strip() in US_KO:
             us = US_KO[q.strip()]
-            notify(f"미국 주식: {us}", search_us(us))
+            notify(f"미국 주식: {us}", search_us(us), photo=take_chart())
             return
         cands, total = stock_candidates(q)
         if not cands and q.isascii():
             us = find_us(q)
             if us:
-                notify(f"미국 주식: {us}", search_us(us))
+                notify(f"미국 주식: {us}", search_us(us), photo=take_chart())
                 return
         if len(cands) == 1:
-            notify(f"종목 검색: {cands[0]['name']}", search_stock(cands[0]))
+            notify(f"종목 검색: {cands[0]['name']}", search_stock(cands[0]), photo=take_chart())
             return
         if cands:
             lines = [f"'{q}' 검색 결과 {total}개" + (f" (상위 {len(cands)}개)" if total > len(cands) else ""), ""]
@@ -464,11 +522,11 @@ def handle(text, notify):
             notify("종목 후보", "\n".join(lines))
             return
         if csym:
-            notify(f"코인 검색: {csym}", search_coin(csym))
+            notify(f"코인 검색: {csym}", search_coin(csym), photo=take_chart())
             return
         sim = similar_stocks(q)
         if len(sim) == 1:
-            notify(f"종목 검색: {sim[0]['name']}", f"'{q}' 대신 '{sim[0]['name']}'(으)로 찾았어요.\n\n" + search_stock(sim[0]))
+            notify(f"종목 검색: {sim[0]['name']}", f"'{q}' 대신 '{sim[0]['name']}'(으)로 찾았어요.\n\n" + search_stock(sim[0]), photo=take_chart())
             return
         if sim:
             lines = [f"'{q}'은(는) 없어요. 혹시 이 종목인가요?", ""]
@@ -571,7 +629,7 @@ def poll_commands(st, notify, timeout=0):
     url = f"https://api.telegram.org/bot{token}/getUpdates?timeout={timeout}&offset={offset}"
     with urllib.request.urlopen(urllib.request.Request(url), timeout=timeout + 20) as r:
         ups = json.load(r).get("result", [])
-    to_owner = lambda t, b, *a: notify(t, b, 4, "owner")  # noqa: E731
+    to_owner = lambda t, b, *a, **k: notify(t, b, 4, "owner", **k)  # noqa: E731
     n = 0
     for u in ups:
         st["tg_offset"] = u["update_id"] + 1
@@ -611,7 +669,7 @@ def poll_commands(st, notify, timeout=0):
             # 알림 그룹의 멤버가 개인 채팅으로 보낸 명령: 처리하고 개인 채팅으로 답장
             if text in ("/start", "/help"):
                 text = "도움말"
-            reply = lambda t, b, *a: notify(t, b, 4, [cid])  # noqa: E731
+            reply = lambda t, b, *a, **k: notify(t, b, 4, [cid], **k)  # noqa: E731
             try:
                 if not handle_subs(text, reply):
                     handle(text, reply)
@@ -645,7 +703,7 @@ ALIASES = {
     "search": "검색", "s": "검색", "hold": "보유", "buy": "보유", "del": "삭제", "sold": "삭제",
     "list": "목록", "check": "목록", "watch": "관심", "unwatch": "관심삭제", "watchlist": "관심목록",
     "help": "도움말", "start": "도움말", "subs": "구독자", "approve": "승인",
-    "alert": "가격알림", "alerts": "가격알림목록", "unalert": "가격알림삭제",
+    "alert": "가격알림", "alerts": "가격알림목록", "unalert": "가격알림삭제", "scalp": "단타",
 }
 BOT_COMMANDS = [
     ("search", "종목/코인 검색. 예: /search 현대차"),
@@ -658,6 +716,7 @@ BOT_COMMANDS = [
     ("alert", "가격 알림. 예: /alert SOL 69.7"),
     ("alerts", "가격 알림 목록"),
     ("unalert", "가격 알림 삭제. 예: /unalert SOL"),
+    ("scalp", "단타 타점 알림 켜기/끄기. 예: /scalp on"),
     ("help", "명령 안내"),
 ]
 
@@ -707,14 +766,14 @@ def normalize(text):
 
 
 def set_bot_commands(token, st):
-    if st.get("cmds_v") == 2:
+    if st.get("cmds_v") == 3:
         return
     try:
         data = json.dumps({"commands": [{"command": c, "description": d} for c, d in BOT_COMMANDS]}).encode()
         req = urllib.request.Request(f"https://api.telegram.org/bot{token}/setMyCommands", data=data,
                                      headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=15):
-            st["cmds_v"] = 2
+            st["cmds_v"] = 3
     except Exception:  # noqa: BLE001
         pass
 
@@ -943,10 +1002,16 @@ def check_alerts(notify):
                 a["touched"] = _kst_now().strftime("%m-%d %H:%M")
                 touched_any = True
                 word = "위로" if a["dir"] == "above" else "아래로"
+                try:
+                    _rows = confirmed_closes(a)
+                    _ph = make_chart(_rows, a["sym"], "일봉 (확정봉)", note="장중 돌파, 종가 확인 필요",
+                                     extra_lines={"알림": a["level"], "알림 현재가": px})
+                except Exception:  # noqa: BLE001
+                    _ph = None
                 notify(f"장중 돌파: {a['sym']}",
                        f"<b>{a['sym']}</b> 현재가 {fmt_px(a, px)}\n"
                        f"알림 가격 {fmt_px(a, a['level'])} {word} 넘었어요" + (f" ({a['note']})" if a.get("note") else "") + "\n"
-                       "※ 아직 장중이에요. 일봉 종가로 확정되면 한 번 더 알려줘요")
+                       "※ 아직 장중이에요. 일봉 종가로 확정되면 한 번 더 알려줘요", photo=_ph)
             elif not crossed and a.get("touched"):
                 a.pop("touched")                   # 다시 반대로 돌아가면 다음 돌파 때 또 알림
                 touched_any = True
@@ -974,7 +1039,9 @@ def check_alerts(notify):
         notify(f"가격 알림 확정: {a['sym']}",
                f"<b>{name}</b> {rows[-1][0]} 종가 {fmt_px(a, last)} (전일 {fmt_px(a, prev)})\n"
                f"알림 가격 {fmt_px(a, a['level'])} {word}" + (f" ({a['note']})" if a.get("note") else "") + "\n"
-               "※ 일봉 종가 기준, 알림은 한 번 울리고 삭제돼요")
+               "※ 일봉 종가 기준, 알림은 한 번 울리고 삭제돼요",
+               photo=make_chart(rows, a["sym"], "일봉", note="종가로 확정", extra_lines={"알림": a["level"]},
+                                mark=(len(rows) - 1, "확정")))
     if fired or touched_any:
         h["alerts"] = keep
         save(h)
@@ -998,7 +1065,8 @@ def check_alerts(notify):
                    f"<b>{w['sym']}</b> {rows[-1][0]} 종가 {fmt_px(w, rows[-1][4])}\n"
                    "메모의 쌍바닥 확인 (오른쪽 저점이 더 높고 넥라인 돌파, 거래량 동반)\n"
                    f"매수 6조건 {res['buy_ok']}/6, 침체 {'예' if res['stagnant'] else '아님'}\n"
-                   "※ 시장 조건과 60일선은 별도로 확인하세요")
+                   "※ 시장 조건과 60일선은 별도로 확인하세요",
+                   photo=make_chart(rows, w["sym"], "일봉", res, note="쌍바닥 확인"))
     if changed:
         save(h)
     return f"alerts={len(keep)} fired={len(fired)}"

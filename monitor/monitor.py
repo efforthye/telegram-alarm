@@ -50,20 +50,61 @@ def recipients(to):
     return [owner] + [x for x in subs if x != owner]
 
 
-def notify(title, body, pr=4, to=None):
-    ids = ",".join(x for x in recipients(to) if x)
+def _html(body):
+    import html as H
+    import re as R
+    safe = H.escape(body, quote=False).replace("&lt;b&gt;", "<b>").replace("&lt;/b&gt;", "</b>")
+    return R.sub(r'&lt;a href="(https://[^"<>]+)"&gt;(.*?)&lt;/a&gt;',
+                 lambda m: '<a href="' + m.group(1).replace("&amp;", "&") + '">' + m.group(2) + "</a>", safe)
+
+
+def send_photo(chat_id, path, caption, silent):
+    """텔레그램 sendPhoto (multipart). 반환: HTTP 상태"""
+    import uuid
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+    if not token:
+        return "no-token"
+    bnd = uuid.uuid4().hex
+    parts = []
+    for k, v in (("chat_id", str(chat_id)), ("caption", caption), ("parse_mode", "HTML"),
+                 ("disable_notification", "true" if silent else "false")):
+        parts.append(f'--{bnd}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode())
+    parts.append(f'--{bnd}\r\nContent-Disposition: form-data; name="photo"; filename="chart.png"\r\n'
+                 f"Content-Type: image/png\r\n\r\n".encode() + open(path, "rb").read() + b"\r\n")
+    parts.append(f"--{bnd}--\r\n".encode())
+    req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendPhoto", data=b"".join(parts),
+                                 headers={"Content-Type": f"multipart/form-data; boundary={bnd}"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return str(r.status)
+    except Exception as e:  # noqa: BLE001
+        return str(getattr(e, "code", "err"))
+
+
+def notify(title, body, pr=4, to=None, photo=None):
+    ids = [x for x in recipients(to) if x]
     if not ids:
         return
+    if photo and os.path.exists(photo):
+        cap = f"<b>{_html(title)}</b>\n\n{_html(body)}"
+        if len(cap) <= 1000:                            # 사진 설명 한도(1024자) 안이면 사진 1장으로
+            outs = [send_photo(i, photo, cap, pr <= 3) for i in ids]
+            log(f"NOTIFY+IMG [{title}] to={len(ids)} -> {','.join(outs)}")
+            os.remove(photo)
+            return
+        outs = [send_photo(i, photo, f"<b>{_html(title)}</b>", pr <= 3) for i in ids]
+        log(f"IMG [{title}] -> {','.join(outs)}")
+        os.remove(photo)
     try:
-        out = subprocess.run(["sh", NOTIFY, title, body[:3500], str(pr), ids], capture_output=True,
+        out = subprocess.run(["sh", NOTIFY, title, body[:3500], str(pr), ",".join(ids)], capture_output=True,
                              text=True, timeout=60).stdout.strip()
     except Exception as e:  # noqa: BLE001
         out = f"err {e}"
-    log(f"NOTIFY [{title}] to={len(ids.split(','))} -> {out}")
+    log(f"NOTIFY [{title}] to={len(ids)} -> {out}")
 
 
-def notify_owner(title, body, pr=4, to="owner"):
-    notify(title, body, pr, to)
+def notify_owner(title, body, pr=4, to="owner", photo=None):
+    notify(title, body, pr, to, photo)
 
 
 def run_json(script, env_extra=None):

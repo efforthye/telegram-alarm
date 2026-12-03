@@ -23,6 +23,7 @@ sys.path.insert(0, HERE)
 import monitor as M  # noqa: E402
 import coinwatch as CW  # noqa: E402
 import stockwatch as SW  # noqa: E402
+import scalp as SC  # noqa: E402
 
 HD = M.HD
 KST = timezone(timedelta(hours=9))
@@ -79,7 +80,8 @@ def save_state():
 def watch_once():
     for name, fn in (("alerts", lambda: HD.check_alerts(M.notify)),
                      ("coinwatch", lambda: CW.run(M.notify)),
-                     ("stockwatch", lambda: SW.run(M.notify))):
+                     ("stockwatch", lambda: SW.run(M.notify)),
+                     ("scalp", lambda: SC.run(M.notify, HD, HD.X, CW.universe()))):
         try:
             M.log(f"{name} {fn()}")
         except Exception as e:  # noqa: BLE001

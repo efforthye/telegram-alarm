@@ -130,17 +130,28 @@ def run(notify, force=False):
     if recovered:
         lines = [f"{n}. {link(u)}  {p:,.0f}원  (지지 {lv:,.0f} 회복, {(p / lv - 1) * 100:+.1f}%)"
                  for n, (u, p, lv) in enumerate(recovered, 1)]
+        u0, p0, l0 = recovered[0]
+        r0 = daily.get(u0["code"]) or []
         notify(f"주식 지지 회복 {len(recovered)}종목", "깨졌던 지지선을 다시 위로 회복 (메모: 다시 볼 자리)\n\n"
-               + "\n".join(lines[:15]) + (f"\n외 {len(lines) - 15}종목" if len(lines) > 15 else "") + tag)
+               + "\n".join(lines[:15]) + (f"\n외 {len(lines) - 15}종목" if len(lines) > 15 else "") + tag,
+               photo=HD.make_chart(r0, u0["name"], "일봉 (어제까지)", note="지지선 회복. 메모: 다시 볼 자리",
+                                   extra_lines={"지지": l0, "알림 현재가": p0}) if r0 else None)
     if dbl:
         lines = [f"{n}. {link(u)}  {p:,.0f}원  (6조건 {a['buy_ok']}/6, 침체 {'예' if a['stagnant'] else '아님'})"
                  for n, (u, p, a) in enumerate(dbl, 1)]
+        u0, p0, a0 = dbl[0]
         notify(f"주식 쌍바닥 {len(dbl)}종목", "일봉 쌍바닥 확인 (오른쪽 저점이 더 높고 넥라인 돌파, 거래량 동반)\n\n"
-               + "\n".join(lines[:15]) + tag)
+               + "\n".join(lines[:15]) + tag,
+               photo=HD.make_chart(S.yahoo(u0["yahoo"]), u0["name"], "일봉", a0, note="쌍바닥 확인"))
     if broke:
         lines = [f"{n}. {link(u)}  {p:,.0f}원  (지지 {lv:,.0f} 이탈, {(p / lv - 1) * 100:+.1f}%)"
                  for n, (u, p, lv) in enumerate(sorted(broke, key=lambda x: x[1] / x[2]), 1)]
         notify(f"주식 지지 이탈 {len(broke)}종목", "최근 20일 저점(지지선) 아래로 이탈 (메모: 깨지면 그 아래까지 갈 수 있음)\n\n"
-               + "\n".join(lines[:15]) + (f"\n외 {len(lines) - 15}종목" if len(lines) > 15 else ""), 3)
+               + "\n".join(lines[:15]) + (f"\n외 {len(lines) - 15}종목" if len(lines) > 15 else ""), 3,
+               photo=HD.make_chart(daily.get(sorted(broke, key=lambda x: x[1] / x[2])[0][0]["code"]) or [],
+                                   sorted(broke, key=lambda x: x[1] / x[2])[0][0]["name"], "일봉 (어제까지)",
+                                   note="지지선 이탈. 메모: 깨지면 그 아래까지 갈 수 있음",
+                                   extra_lines={"지지": sorted(broke, key=lambda x: x[1] / x[2])[0][2],
+                                                "알림 현재가": sorted(broke, key=lambda x: x[1] / x[2])[0][1]}))
     json.dump(st, open(STATE, "w"), ensure_ascii=False)
     return f"stockwatch {len(uni)}종목, 시세 {len(px)}, 이탈 {len(broke)}, 회복 {len(recovered)}, 쌍바닥 {len(dbl)}"
