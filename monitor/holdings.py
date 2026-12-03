@@ -46,6 +46,12 @@ HELP = ("입력창에 / 를 치면 명령 메뉴가 나와요. 그룹에서는 /
         "/unwatch 제닉스로보틱스\n"
         "/watchlist\n"
         "\n"
+        "<b>가격 알림</b> (일봉 종가 기준)\n"
+        "/alert SOL 69.7\n"
+        "/alert 삼성전자 190000\n"
+        "/alerts\n"
+        "/unalert SOL\n"
+        "\n"
         "매수가를 빼면 현재가로 등록돼요.\n"
         "보통 10초 안에 답장이 와요.")
 
@@ -424,6 +430,8 @@ def search_us(ticker):
 # ------------------------------------------------------------------ 명령 처리
 def handle(text, notify):
     t = text.strip()
+    if alert_command(t, notify):
+        return
     m = re.match(r"^(검색|분석|조회)\s+(.+)$", t)
     if m:
         q = m.group(2).strip()
@@ -637,6 +645,7 @@ ALIASES = {
     "search": "검색", "s": "검색", "hold": "보유", "buy": "보유", "del": "삭제", "sold": "삭제",
     "list": "목록", "check": "목록", "watch": "관심", "unwatch": "관심삭제", "watchlist": "관심목록",
     "help": "도움말", "start": "도움말", "subs": "구독자", "approve": "승인",
+    "alert": "가격알림", "alerts": "가격알림목록", "unalert": "가격알림삭제",
 }
 BOT_COMMANDS = [
     ("search", "종목/코인 검색. 예: /search 현대차"),
@@ -646,6 +655,9 @@ BOT_COMMANDS = [
     ("watch", "관심 종목 등록. 예: /watch 제닉스로보틱스"),
     ("unwatch", "관심 종목 삭제"),
     ("watchlist", "관심 종목 목록"),
+    ("alert", "가격 알림. 예: /alert SOL 69.7"),
+    ("alerts", "가격 알림 목록"),
+    ("unalert", "가격 알림 삭제. 예: /unalert SOL"),
     ("help", "명령 안내"),
 ]
 
@@ -656,6 +668,8 @@ PROMPTS = {
     "삭제": "보유에서 뺄 종목을 입력하세요",
     "관심": "관심 종목으로 등록할 종목을 입력하세요",
     "관심삭제": "관심 종목에서 뺄 종목을 입력하세요",
+    "가격알림": "알림 받을 종목과 가격을 입력하세요 (예: SOL 69.7)",
+    "가격알림삭제": "가격 알림을 지울 종목을 입력하세요",
 }
 
 
@@ -693,14 +707,14 @@ def normalize(text):
 
 
 def set_bot_commands(token, st):
-    if st.get("cmds_v") == 1:
+    if st.get("cmds_v") == 2:
         return
     try:
         data = json.dumps({"commands": [{"command": c, "description": d} for c, d in BOT_COMMANDS]}).encode()
         req = urllib.request.Request(f"https://api.telegram.org/bot{token}/setMyCommands", data=data,
                                      headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=15):
-            st["cmds_v"] = 1
+            st["cmds_v"] = 2
     except Exception:  # noqa: BLE001
         pass
 
@@ -808,3 +822,222 @@ def check_positions(st, notify, stock_hours_now):
                 s["lv"] = lv                       # 회복하면 다음 악화 때 다시 알림
         done.append(f"{label}={res['verdict']}")
     return ",".join(done) or "없음"
+
+
+# ------------------------------------------------------------------ 가격 알림 / 쌍바닥 알림
+KST_ = None
+
+
+def _kst_now():
+    from datetime import datetime, timedelta, timezone
+    return datetime.now(timezone(timedelta(hours=9)))
+
+
+def resolve(q):
+    """종목/코인 이름 -> 알림 대상 dict."""
+    it = find_stock(q)
+    if it:
+        return {"kind": "kr", "sym": it["name"], "code": it["code"], "yahoo": it["yahoo"]}
+    if q.strip() in US_KO:
+        return {"kind": "us", "sym": US_KO[q.strip()], "yahoo": US_KO[q.strip()]}
+    cs = coin_symbol(q)
+    if cs:
+        return {"kind": "coin", "sym": cs}
+    us = find_us(q) if q.isascii() else None
+    if us:
+        return {"kind": "us", "sym": us, "yahoo": us}
+    return None
+
+
+def confirmed_closes(t):
+    """확정된 일봉 종가 목록 (진행 중인 오늘 봉 제외)."""
+    from datetime import datetime, timezone
+    now = _kst_now()
+    if t["kind"] == "coin":
+        try:
+            rows = X.binance_rows(t["sym"], 120)
+            cut = datetime.now(timezone.utc).timestamp()
+            return [(datetime.fromtimestamp(int(r[0]) / 1000, timezone.utc).strftime("%Y-%m-%d"), r[1], r[2], r[3], r[4], r[5])
+                    for r in rows if int(r[0]) / 1000 + 86400 < cut]
+        except Exception:  # noqa: BLE001
+            rows = upbit_rows(t["sym"], 120)
+            return rows[:-1]
+    rows = S.yahoo(t["yahoo"], "1y")
+    today = now.strftime("%Y-%m-%d")
+    if rows and rows[-1][0] == today:
+        hm = now.hour * 100 + now.minute
+        if (t["kind"] == "kr" and hm < 1540) or (t["kind"] == "us" and (hm >= 2200 or hm < 700)):
+            rows = rows[:-1]
+    return rows
+
+
+def live_price(t):
+    if t["kind"] == "coin":
+        try:
+            return float(X.binance_get(f"/api/v3/ticker/price?symbol={t['sym']}USDT")["price"])
+        except Exception:  # noqa: BLE001
+            with urllib.request.urlopen(urllib.request.Request(
+                    f"https://api.upbit.com/v1/ticker?markets=KRW-{t['sym']}", headers={"User-Agent": "monitor"}),
+                    timeout=15) as r:
+                return float(json.load(r)[0]["trade_price"])
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{t['yahoo']}?range=1d&interval=5m"
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=15) as r:
+        return float(json.load(r)["chart"]["result"][0]["meta"]["regularMarketPrice"])
+
+
+def fmt_px(t, x):
+    if t["kind"] == "kr":
+        return f"{x:,.0f}원"
+    return f"${x:,.6g}"
+
+
+def add_alert(t, level, note="", direction=None):
+    h = load()
+    try:
+        last = live_price(t)                       # 방향은 지금 가격 기준
+    except Exception:  # noqa: BLE001
+        rows = confirmed_closes(t)
+        last = rows[-1][4] if rows else None
+    d = direction or ("above" if (last is None or level > last) else "below")
+    try:
+        since = confirmed_closes(t)[-1][0]         # 이 날 이후에 마감된 종가만 확정 판정에 씀
+    except Exception:  # noqa: BLE001
+        since = ""
+    a = dict(t, level=float(level), dir=d, note=note, since=since, created=_kst_now().strftime("%Y-%m-%d"))
+    h.setdefault("alerts", [])
+    h["alerts"] = [x for x in h["alerts"] if not (x.get("sym") == a["sym"] and x.get("level") == a["level"])] + [a]
+    save(h)
+    return a, last
+
+
+def seed_default_alerts():
+    """메모 기준 재진입 확인 자리 (12/03 급락 후 사용자 요청)."""
+    h = load()
+    if h.get("alerts_seeded_v1"):
+        return
+    h["alerts_seeded_v1"] = True
+    save(h)
+    add_alert({"kind": "coin", "sym": "SOL"}, 69.7, "박스 하단 회복", "above")
+    add_alert({"kind": "coin", "sym": "BTC"}, 55100, "11/21 바닥 회복", "above")
+    add_alert({"kind": "coin", "sym": "BTC"}, 58900, "박스 하단 회복", "above")
+    h = load()
+    h.setdefault("dbl_watch", [])
+    for sym in ("BTC", "SOL"):
+        if not any(w["sym"] == sym for w in h["dbl_watch"]):
+            h["dbl_watch"].append({"kind": "coin", "sym": sym})
+    save(h)
+
+
+def check_alerts(notify):
+    """가격 알림(일봉 종가 돌파/이탈, 한 번 울리면 삭제)과 쌍바닥 감시."""
+    seed_default_alerts()
+    h = load()
+    fired, keep = [], []
+    touched_any = False
+    for a in h.get("alerts", []):
+        # 장중 돌파: 현재가가 알림 가격을 넘으면 한 번 미리 알림
+        try:
+            px = live_price(a)
+            crossed = px >= a["level"] if a["dir"] == "above" else px <= a["level"]
+            if crossed and not a.get("touched"):
+                a["touched"] = _kst_now().strftime("%m-%d %H:%M")
+                touched_any = True
+                word = "위로" if a["dir"] == "above" else "아래로"
+                notify(f"장중 돌파: {a['sym']}",
+                       f"<b>{a['sym']}</b> 현재가 {fmt_px(a, px)}\n"
+                       f"알림 가격 {fmt_px(a, a['level'])} {word} 넘었어요" + (f" ({a['note']})" if a.get("note") else "") + "\n"
+                       "※ 아직 장중이에요. 일봉 종가로 확정되면 한 번 더 알려줘요")
+            elif not crossed and a.get("touched"):
+                a.pop("touched")                   # 다시 반대로 돌아가면 다음 돌파 때 또 알림
+                touched_any = True
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            rows = confirmed_closes(a)
+        except Exception:  # noqa: BLE001
+            keep.append(a)
+            continue
+        if len(rows) < 2 or rows[-1][0] <= a.get("since", ""):
+            keep.append(a)                         # 알림 만든 뒤 새 종가가 아직 없음
+            continue
+        last = rows[-1][4]
+        hit = last >= a["level"] if a["dir"] == "above" else last <= a["level"]
+        if hit:
+            fired.append((a, rows))
+        else:
+            keep.append(a)
+    for a, rows in fired:
+        last, prev = rows[-1][4], rows[-2][4]
+        word = "위로 회복" if a["dir"] == "above" else "아래로 이탈"
+        name = (f'<a href="https://alphasquare.co.kr/home/stock-summary?code={a["code"]}">{a["sym"]}</a>'
+                if a.get("code") else a["sym"])
+        notify(f"가격 알림 확정: {a['sym']}",
+               f"<b>{name}</b> {rows[-1][0]} 종가 {fmt_px(a, last)} (전일 {fmt_px(a, prev)})\n"
+               f"알림 가격 {fmt_px(a, a['level'])} {word}" + (f" ({a['note']})" if a.get("note") else "") + "\n"
+               "※ 일봉 종가 기준, 알림은 한 번 울리고 삭제돼요")
+    if fired or touched_any:
+        h["alerts"] = keep
+        save(h)
+    # 쌍바닥 감시 (하루 한 번)
+    today = _kst_now().strftime("%Y-%m-%d")
+    changed = False
+    for w in h.get("dbl_watch", []):
+        if w.get("last") == today:
+            continue
+        try:
+            rows = confirmed_closes(w)
+            if len(rows) < 130:
+                continue
+            res = S.analyze(rows, fast=True)
+        except Exception:  # noqa: BLE001
+            continue
+        w["last"] = today
+        changed = True
+        if res and "쌍바닥 확인" in res.get("domain_hits", []):
+            notify(f"쌍바닥 신호: {w['sym']}",
+                   f"<b>{w['sym']}</b> {rows[-1][0]} 종가 {fmt_px(w, rows[-1][4])}\n"
+                   "메모의 쌍바닥 확인 (오른쪽 저점이 더 높고 넥라인 돌파, 거래량 동반)\n"
+                   f"매수 6조건 {res['buy_ok']}/6, 침체 {'예' if res['stagnant'] else '아님'}\n"
+                   "※ 시장 조건과 60일선은 별도로 확인하세요")
+    if changed:
+        save(h)
+    return f"alerts={len(keep)} fired={len(fired)}"
+
+
+def alert_command(t, notify):
+    """/alert, /alerts, /unalert 처리. 처리했으면 True."""
+    m = re.match(r"^가격알림\s+(.+?)\s+([\d.,]+)\s*(.*)$", t)
+    if m:
+        tgt = resolve(m.group(1))
+        if not tgt:
+            notify("알림 등록 실패", f"'{m.group(1)}'을(를) 찾지 못했어요.")
+            return True
+        a, last = add_alert(tgt, float(m.group(2).replace(",", "")), m.group(3).strip())
+        word = "위로 올라가면" if a["dir"] == "above" else "아래로 내려가면"
+        notify("가격 알림 등록", f"{a['sym']} 가격이 {fmt_px(a, a['level'])} {word} 바로 한 번, 일봉 종가로 확정되면 한 번 더 알려줘요."
+               + (f"\n현재가 {fmt_px(a, last)} (알림 가격까지 {(a['level'] / last - 1) * 100:+.1f}%)" if last else ""))
+        return True
+    if t in ("가격알림목록", "알림목록"):
+        h = load()
+        lines = []
+        for a in h.get("alerts", []):
+            lines.append(f"{a['sym']}  {fmt_px(a, a['level'])} {'위로 회복' if a['dir'] == 'above' else '아래로 이탈'}"
+                         + (f"  ({a['note']})" if a.get("note") else "")
+                         + (f"  [장중 돌파 {a['touched']}]" if a.get("touched") else ""))
+        if h.get("dbl_watch"):
+            lines += ["", "쌍바닥 감시: " + ", ".join(w["sym"] for w in h["dbl_watch"])]
+        notify("가격 알림 목록", "\n".join(lines) if lines else "등록된 가격 알림이 없어요.")
+        return True
+    m = re.match(r"^가격알림삭제\s+(.+)$", t)
+    if m:
+        q = m.group(1).strip()
+        tgt = resolve(q)
+        sym = tgt["sym"] if tgt else q.upper()
+        h = load()
+        before = len(h.get("alerts", []))
+        h["alerts"] = [a for a in h.get("alerts", []) if a["sym"] != sym]
+        h["dbl_watch"] = [w for w in h.get("dbl_watch", []) if w["sym"] != sym]
+        save(h)
+        notify("가격 알림 삭제", f"{sym} 알림 {before - len(h['alerts'])}개를 지웠어요.")
+        return True
+    return False

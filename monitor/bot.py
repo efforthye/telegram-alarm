@@ -78,6 +78,7 @@ def main():
     done = set(cst.get("done_keys", []))
     job, job_key = None, None
     last_save = time.time()
+    last_alert = 0.0
     M.log("bot start")
     M.notify("봇 시작", f"{datetime.now(KST):%m-%d %H:%M} 명령을 바로 받을 수 있어요.\n/search 종목명 으로 검색해 보세요.", 3)
     while time.time() < DEADLINE:
@@ -100,7 +101,14 @@ def main():
             if nxt:
                 job_key, args = nxt
                 job = start(args)
-        # 4) 상태 저장
+        # 4) 가격 알림 / 쌍바닥: 5분마다
+        if time.time() - last_alert > 300:
+            last_alert = time.time()
+            try:
+                M.log("alerts " + HD.check_alerts(M.notify))
+            except Exception as e:  # noqa: BLE001
+                M.log(f"alerts ERR {str(e)[:100]}")
+        # 5) 상태 저장
         cst["done_keys"] = sorted(done)[-200:]
         save_cst(cst)
         if time.time() - last_save > SAVE_EVERY and not job:

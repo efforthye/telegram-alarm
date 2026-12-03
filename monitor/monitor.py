@@ -328,6 +328,8 @@ def main():
     try:
         sh = stock_hours(now) or (now.weekday() < 5 and 1540 < now.hour * 100 + now.minute <= 1600)
         parts.append("sell=" + HD.check_positions(st, notify_owner, sh))
+        if os.environ.get("BOT_MODE") != "1":       # 상시 봇은 5분마다 따로 확인
+            parts.append(HD.check_alerts(notify))
     except Exception as e:  # noqa: BLE001
         parts.append(f"sell=ERR {str(e)[:120]}")
     for key in ("tracked_stocks", "tracked_coins"):   # 30일 지난 신호 종목은 추적 종료
