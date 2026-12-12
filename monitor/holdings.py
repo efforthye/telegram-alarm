@@ -382,7 +382,7 @@ def search_coin(sym):
 
 
 US_KO = {
-    "팔란티어": "PLTR", "앤트로픽": "ANT", "엔비디아": "NVDA", "테슬라": "TSLA", "애플": "AAPL",
+    "스페이스x": "SPCX", "스페이스X": "SPCX", "스페이스엑스": "SPCX", "팔란티어": "PLTR", "앤트로픽": "ANT", "엔비디아": "NVDA", "테슬라": "TSLA", "애플": "AAPL",
     "마이크로소프트": "MSFT", "마소": "MSFT", "구글": "GOOGL", "알파벳": "GOOGL", "아마존": "AMZN",
     "메타": "META", "넷플릭스": "NFLX", "브로드컴": "AVGO", "에이엠디": "AMD", "AMD": "AMD",
     "인텔": "INTC", "퀄컴": "QCOM", "마이크론": "MU", "TSMC": "TSM", "티에스엠씨": "TSM",
